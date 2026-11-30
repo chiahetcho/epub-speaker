@@ -86,3 +86,19 @@ progress::-webkit-progress-value { background: var(--green); border-radius: 20px
 @media (max-width: 360px) { .controls { grid-template-columns: 1fr; } }
 
 .audio-status { margin-top: 10px; color: var(--muted); font-size: .875rem; }
+
+.reader-panel { margin-top: 12px; padding: 10px 14px; border: 1px solid var(--line); border-radius: 10px; background: var(--white); }
+.reader-panel summary { cursor: pointer; font-weight: 650; padding-block: 3px; }
+.reader-panel[open] summary { margin-bottom: 10px; }
+.reader-panel p, .reader-panel li { color: var(--muted); font-size: .9rem; }
+.reader-panel ol { margin: 8px 0; padding-left: 20px; }
+.search-fields, .audio-actions { display: flex; flex-wrap: wrap; gap: 8px; }
+.search-fields input {
+  flex: 1; min-width: 0; min-height: 44px; padding: 8px 10px;
+  border: 1px solid var(--line); border-radius: 10px; background: var(--white); color: var(--ink); font: inherit;
+}
+.search-results { margin: 8px 0 0; padding: 0; list-style: none; max-height: 18rem; overflow-y: auto; }
+.search-results button { display: block; text-align: left; width: 100%; margin-bottom: 6px; overflow-wrap: anywhere; }
+.search-results span { display: block; }
+#search-status:not(:empty), #audio-file-status:not(:empty) { margin-top: 8px; }
+.player-inner button:not(.primary) { line-height: 1.2; padding-inline: 4px; }
