@@ -20,8 +20,9 @@ Depuis ce dossier, exécute `python3 -m http.server 8000` et ouvre `http://local
 - Sur iPhone, l’import d’EPUB compressés nécessite iOS 16.4 minimum.
 - Les EPUB 2 et 3 contenant du texte XHTML sont pris en charge. Les livres protégés par DRM et les livres composés uniquement d’images ne sont pas pris en charge. Limite de 100 Mo par livre.
 - La reprise se fait au début de la phrase en cours, ou au début du segment si la phrase est très longue.
-- **Lire** utilise une voix Apple locale pour l’écoute écran allumé. Pour l’écoute écran verrouillé, ouvre **Voix Apple écran verrouillé** dans l’appli. Le panneau explique comment convertir le texte du chapitre en audio avec Raccourcis et l’importer. **Lire** utilise la piste de ce chapitre dès qu’elle est importée.
-- L’audio importé reste sur l’appareil. La reprise d’une piste se fait au temps enregistré. Le surlignage du texte est estimé à partir de la durée de l’audio, car le fichier exporté par Raccourcis ne fournit pas de repères par phrase.
+- **Lire** prépare et lance automatiquement la voix française locale pour l’écoute écran verrouillé. Le premier lancement télécharge le moteur et le modèle vocal. Attends le début de la lecture pour verrouiller l’écran.
+- Le modèle [Piper Siwis](https://huggingface.co/rhasspy/piper-voices/tree/v1.0.0/fr/fr_FR/siwis/low), entraîné sur les [données SIWIS de l’Université d’Édimbourg](https://datashare.ed.ac.uk/handle/10283/2353) sous CC BY 4.0, est exécuté sur l’appareil par ONNX Runtime Web. La prononciation française est produite par [Spellophone](https://github.com/Spelling-Creator/spellophone) sous GPL-3.0-or-later.
+- Les voix Apple sont disponibles dans le menu pour l’écoute écran allumé.
 - **Chapitre précédent / suivant** va au début du chapitre voisin. La recherche couvre le texte du livre et accepte les mots sans accents.
 - Le menu des chapitres utilise la table des matières EPUB 2 ou EPUB 3 et indente les sous-chapitres. La mise à jour est appliquée aux livres déjà importés à leur prochaine ouverture.
 - Pour déployer une mise à jour des fichiers, incrémente la version de `cacheName` dans `sw.js`. Une fois la nouvelle version téléchargée, ferme les instances ouvertes de l’appli puis rouvre-la.

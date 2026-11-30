@@ -1,19 +1,20 @@
 import { findText, indexText } from "./search.js";
 import { chapterVersion, readEpub, relocatePosition } from "./epub.js";
-import { listBooks, loadBook, addBook, deleteBook, savePosition, loadSettings, saveSettings, updateChapters, loadChapterAudio, saveChapterAudio } from "./storage.js";
+import { listBooks, loadBook, addBook, deleteBook, savePosition, loadSettings, saveSettings, updateChapters, loadChapterAudio } from "./storage.js";
 
 const element = id => document.getElementById(id);
 const ui = Object.fromEntries([
   "library", "reader", "notice", "import", "files", "empty", "books", "back", "book-title",
   "author", "percentage", "progress", "voice", "speed", "chapter", "content",
-  "previous", "play", "next", "audio-status", "audio", "audio-panel", "share-text", "pick-audio",
-  "audio-file", "audio-file-status", "search-panel", "search-form", "search-query",
+  "previous", "play", "next", "audio-status", "audio", "search-panel", "search-form", "search-query",
   "search-status", "search-results",
 ].map(id => [id, element(id)]));
 const synth = window.speechSynthesis;
 const mediaSession = navigator.mediaSession;
 let voices = [];
-let settings = { voice: "", rate: 1 };
+const neuralVoice = "local-fr";
+const preparationKey = "epub-speaker:lecture-en-preparation";
+let settings = { voice: neuralVoice, rate: 1 };
 let active;
 let opening = false;
 let playback = "";
@@ -23,6 +24,8 @@ let currentMark;
 let marks = [];
 let track;
 let audioLoad = 0;
+let preparation;
+let priming = false;
 
 function notice(message = "", error = false) {
   ui.notice.textContent = message;
@@ -41,17 +44,20 @@ function option(label, value) {
 
 function refreshVoices() {
   voices = (synth?.getVoices() || []).filter(voice => /^fr(?:[-_]|$)/i.test(voice.lang) && voice.localService);
-  const selected = voices.find(voice => voice.voiceURI === settings.voice) ||
-    voices.find(voice => voice.lang.toLowerCase() === "fr-fr") || voices[0];
-  ui.voice.replaceChildren(...voices.map(voice => option(voice.name + " · écran allumé", voice.voiceURI)));
-  if (selected) ui.voice.value = selected.voiceURI;
-  else ui.voice.add(option("Aucune voix française disponible", ""));
-  ui.voice.disabled = !selected;
+  const systemVoice = preferredSystemVoice();
+  ui.voice.replaceChildren(option("Français · écran verrouillé", neuralVoice), ...voices.map(voice =>
+    option(voice.name + " · écran allumé", voice.voiceURI)));
+  ui.voice.value = settings.voice === neuralVoice ? neuralVoice : systemVoice?.voiceURI || neuralVoice;
   updateControls();
 }
 
+function preferredSystemVoice() {
+  return voices.find(voice => voice.voiceURI === settings.voice) ||
+    voices.find(voice => voice.lang.toLowerCase() === "fr-fr") || voices[0];
+}
+
 function setSettings() {
-  settings = { voice: ui.voice.value, rate: Number(ui.speed.value) };
+  settings = { voice: ui.voice.value, rate: Number(ui.speed.value), voiceVersion: 2 };
   saveSettings(settings).catch(() => notice("Les réglages de voix n’ont pas pu être enregistrés.", true));
 }
 
@@ -133,7 +139,6 @@ async function openBook(record) {
     refreshVoices();
     renderChapter();
     ui["search-panel"].open = false;
-    ui["audio-panel"].open = false;
     ui["search-query"].value = "";
     ui["search-status"].textContent = "";
     ui["search-results"].replaceChildren();
@@ -185,10 +190,11 @@ function updateReader() {
 }
 
 function updateControls() {
-  ui.play.textContent = playback === "book" || (track && !ui.audio.paused) ? "⏸ Pause" :
-    active?.finished ? "↻ Relire" : "▶ Lire";
+  ui.play.textContent = preparation ? "Annuler" :
+    playback === "book" || (track && !ui.audio.paused) ? "⏸ Pause" :
+      active?.finished ? "↻ Relire" : "▶ Lire";
   if (!active) return;
-  ui.play.disabled = active.audioLoading || (!voices.length && !active.chapterAudio);
+  ui.play.disabled = !track && !preparation && active.audioLoading;
   ui.previous.disabled = active.chapter === 0;
   ui.next.disabled = active.chapter === active.book.chapters.length - 1;
 }
@@ -276,33 +282,50 @@ async function refreshChapterAudio() {
   const load = ++audioLoad;
   active.chapterAudio = undefined;
   active.audioLoading = true;
-  ui["audio-file-status"].textContent = "";
-  ui["pick-audio"].disabled = true;
   updateControls();
   try {
     const audio = await loadChapterAudio(book.id, chapter);
     if (load !== audioLoad) return;
     active.chapterAudio = audio;
-    if (audio) ui["audio-file-status"].textContent = "Piste prête pour ce chapitre. Appuie sur Lire.";
+
   } catch {
-    if (load === audioLoad) ui["audio-file-status"].textContent = "Impossible de charger la piste enregistrée.";
+    // Direct synthesis is still available if a previously imported track cannot be read.
   } finally {
     if (load === audioLoad) {
       active.audioLoading = false;
-      ui["pick-audio"].disabled = false;
       updateControls();
     }
   }
 }
 
+function setPreparationMarker(value) {
+  try {
+    if (value) localStorage.setItem(preparationKey, JSON.stringify(value));
+    else localStorage.removeItem(preparationKey);
+  } catch {
+    // Playback also works when storage for crash recovery is unavailable.
+  }
+}
+
+function stopPreparation() {
+  if (!preparation) return;
+  preparation.worker.terminate();
+  clearTimeout(preparation.timeout);
+  preparation = undefined;
+  setPreparationMarker();
+}
+
 function clearTrack() {
-  if (track) {
-    const { url } = track;
+  stopPreparation();
+  if (track || priming) {
+    const url = track?.url;
     track = undefined;
+    priming = false;
+    ui.audio.loop = false;
     ui.audio.pause();
     ui.audio.removeAttribute("src");
     ui.audio.load();
-    URL.revokeObjectURL(url);
+    if (url) URL.revokeObjectURL(url);
     if (mediaSession) {
       mediaSession.setActionHandler("play", null);
       mediaSession.setActionHandler("pause", null);
@@ -315,26 +338,119 @@ function clearTrack() {
   updateControls();
 }
 
+function audioIndex(offsets, target) {
+  let low = 0;
+  let high = offsets.length;
+  while (low + 1 < high) {
+    const mid = Math.floor((low + high) / 2);
+    if (offsets[mid] <= target) low = mid;
+    else high = mid;
+  }
+  return low;
+}
+
 function syncAudioPosition(force = false) {
   if (!track?.duration || !active || ui.audio.seeking) return;
   const time = ui.audio.currentTime;
+  if (track.marks) {
+    const { chapter, sentence } = track.marks[audioIndex(track.offsets, time)];
+    if (chapter !== active.chapter || sentence !== active.sentence) {
+      moveTo(chapter, sentence);
+      if (document.visibilityState === "visible") revealSentence();
+    }
+    return;
+  }
   const last = active.audioPosition?.time ?? -1;
   if (force !== true && Math.abs(time - last) < 1) return;
-  const target = time / track.duration * track.total;
-  let low = 0;
-  let high = track.offsets.length;
-  while (low + 1 < high) {
-    const mid = Math.floor((low + high) / 2);
-    if (track.offsets[mid] <= target) low = mid;
-    else high = mid;
-  }
+  const index = audioIndex(track.offsets, time / track.duration * track.total);
   active.audioPosition = { revision: track.revision, time };
-  if (active.sentence !== low) {
-    active.sentence = low;
+  if (active.sentence !== index) {
+    active.sentence = index;
     updateReader();
     if (document.visibilityState === "visible") revealSentence();
   }
   checkpoint();
+}
+
+function startSystemVoice() {
+  playback = "book";
+  updateControls();
+  checkpoint();
+  readCurrent();
+}
+
+function neuralFailed(error) {
+  if (error) {
+    ui["audio-status"].dataset.error = error.message || String(error);
+    console.warn("La voix locale n’a pas démarré", error.message || error);
+  }
+  clearTrack();
+  const fallback = preferredSystemVoice();
+  if (!fallback) {
+    setAudioStatus("La voix locale n’a pas pu démarrer. Réessaie avec une connexion Internet.");
+    return;
+  }
+  settings.voice = fallback.voiceURI;
+  ui.voice.value = fallback.voiceURI;
+  setAudioStatus("La voix Apple prend le relais. Garde l’écran allumé pour continuer.");
+  startSystemVoice();
+}
+
+function startNeuralVoice() {
+  clearTrack();
+  delete ui["audio-status"].dataset.error;
+  const sentences = [];
+  for (let chapter = active.chapter; chapter < active.sentences.length && sentences.length < 200; chapter++) {
+    const start = chapter === active.chapter ? active.sentence : 0;
+    for (let sentence = start; sentence < active.sentences[chapter].length && sentences.length < 200; sentence++) {
+      sentences.push({ chapter, sentence, text: active.sentences[chapter][sentence] });
+    }
+  }
+  setAudioStatus("Préparation de la voix française…");
+  priming = true;
+  if (navigator.audioSession) navigator.audioSession.type = "playback";
+  ui.audio.src = new URL("./silence.wav", import.meta.url);
+  ui.audio.loop = true;
+  ui.audio.play().catch(() => {});
+  let worker;
+  try {
+    worker = new Worker(new URL("./audio-worker.js", import.meta.url));
+  } catch (error) {
+    neuralFailed(error);
+    return;
+  }
+  preparation = { worker, timeout: setTimeout(neuralFailed, 180000) };
+  setPreparationMarker({ id: active.book.id, started: Date.now() });
+  checkpoint();
+  updateControls();
+  worker.onerror = event => {
+    if (preparation?.worker === worker) neuralFailed(event.message || "Moteur indisponible");
+  };
+  worker.onmessage = ({ data }) => {
+    if (preparation?.worker !== worker) return;
+    if (data.phase || typeof data.seconds === "number") {
+      setAudioStatus(data.phase || "Préparation de la piste · " + data.seconds + " s générées");
+      return;
+    }
+    if (data.error) {
+      neuralFailed(data.error);
+      return;
+    }
+    stopPreparation();
+    priming = false;
+    ui.audio.loop = false;
+    track = {
+      url: URL.createObjectURL(data.audio),
+      marks: data.marks,
+      offsets: data.marks.map(mark => mark.time),
+      fraction: 0,
+    };
+    ui.audio.src = track.url;
+    ui.audio.playbackRate = Number(ui.speed.value);
+    updateControls();
+    playTrack();
+  };
+  worker.postMessage(sentences);
 }
 
 function startChapterAudio() {
@@ -359,74 +475,6 @@ ui.audio.onloadedmetadata = () => {
   track.duration = ui.audio.duration;
   const start = track.resume ?? track.fraction * track.duration;
   ui.audio.currentTime = Math.max(0, Math.min(start, track.duration - 0.05));
-};
-
-async function shareChapterText() {
-  const { book, chapter } = active;
-  const text = book.chapters[chapter].groups.map(group => group.join(" ")).join("\n\n");
-  if (navigator.canShare?.({ text }) && navigator.share) {
-    try {
-      await navigator.share({ text });
-      return;
-    } catch (error) {
-      if (error.name === "AbortError") return;
-    }
-  }
-  const url = URL.createObjectURL(new Blob([text], { type: "text/plain;charset=utf-8" }));
-  const link = document.createElement("a");
-  link.href = url;
-  link.download = "chapitre-" + (chapter + 1) + ".txt";
-  link.click();
-  setTimeout(() => URL.revokeObjectURL(url), 1000);
-}
-
-function verifyAudioFile(file) {
-  const probe = document.createElement("audio");
-  const url = URL.createObjectURL(file);
-  return new Promise((resolve, reject) => {
-    const finish = valid => {
-      clearTimeout(timeout);
-      probe.removeAttribute("src");
-      probe.load();
-      URL.revokeObjectURL(url);
-      if (valid) resolve();
-      else reject(new Error("Format audio illisible"));
-    };
-    const timeout = setTimeout(() => finish(false), 10000);
-    probe.preload = "metadata";
-    probe.onloadedmetadata = () => finish(Number.isFinite(probe.duration) && probe.duration > 0);
-    probe.onerror = () => finish(false);
-    probe.src = url;
-  });
-}
-
-ui["share-text"].onclick = shareChapterText;
-ui["pick-audio"].onclick = () => ui["audio-file"].click();
-ui["audio-file"].onchange = async () => {
-  const file = ui["audio-file"].files[0];
-  ui["audio-file"].value = "";
-  if (!file || !active) return;
-  const bookId = active.book.id;
-  const chapter = active.chapter;
-  const stillHere = () => active?.book.id === bookId && active.chapter === chapter;
-  ui["pick-audio"].disabled = true;
-  ui["audio-file-status"].textContent = "Vérification de la piste…";
-  try {
-    await verifyAudioFile(file);
-    await saveChapterAudio(bookId, chapter, file);
-    if (stillHere()) {
-      clearTrack();
-      stopSpeech();
-      active.audioPosition = undefined;
-      checkpoint();
-      await refreshChapterAudio();
-    }
-  } catch (error) {
-    if (stillHere()) ui["audio-file-status"].textContent = error?.name === "QuotaExceededError" ?
-      "Il manque de place pour enregistrer cette piste." : "Impossible d’importer la piste. Essaie un fichier M4A, MP3 ou WAV.";
-  } finally {
-    if (stillHere() && !active.audioLoading) ui["pick-audio"].disabled = false;
-  }
 };
 
 function playTrack() {
@@ -474,6 +522,15 @@ ui.audio.onerror = () => {
 };
 ui.audio.onended = () => {
   if (!track) return;
+  const generated = track.marks;
+  if (generated) {
+    syncAudioPosition(true);
+    clearTrack();
+    advance();
+    if (active.finished) setAudioStatus("Livre terminé.");
+    else startNeuralVoice();
+    return;
+  }
   clearTrack();
   const lastChapter = active.book.chapters.length - 1;
   if (active.chapter < lastChapter) {
@@ -582,6 +639,10 @@ ui.back.onclick = async () => {
 };
 
 ui.play.onclick = () => {
+  if (preparation) {
+    clearTrack();
+    return;
+  }
   if (track) {
     if (ui.audio.paused) playTrack();
     else ui.audio.pause();
@@ -601,14 +662,13 @@ ui.play.onclick = () => {
     startChapterAudio();
     return;
   }
-  if (!voices.length) return;
-  playback = "book";
-  updateControls();
-  checkpoint();
-  readCurrent();
+  if (ui.voice.value === neuralVoice) startNeuralVoice();
+  else startSystemVoice();
 };
 
 ui.voice.onchange = () => {
+  syncAudioPosition(true);
+  clearTrack();
   stopSpeech();
   setSettings();
 };
@@ -644,11 +704,25 @@ window.addEventListener("pagehide", () => {
 async function initialize() {
   try {
     const saved = await loadSettings();
-    if (saved) settings = { voice: saved.voice === "piper" ? "" : saved.voice, rate: saved.rate };
+    if (saved) settings = { ...saved, voice: saved.voiceVersion === 2 ? saved.voice : neuralVoice };
+    let recovery;
+    try { recovery = JSON.parse(localStorage.getItem(preparationKey)); } catch {}
+    setPreparationMarker();
+    refreshVoices();
+    if (recovery && Date.now() - recovery.started < 15 * 60 * 1000) {
+      settings.voice = preferredSystemVoice()?.voiceURI || "";
+    }
     ui.speed.value = String(settings.rate);
     refreshVoices();
     await refreshLibrary();
     ui.import.disabled = false;
+    if (recovery && Date.now() - recovery.started < 15 * 60 * 1000) {
+      const record = (await listBooks()).find(book => book.id === recovery.id);
+      if (record) {
+        await openBook(record);
+        setAudioStatus("La préparation a été interrompue. Appuie sur Lire pour reprendre.");
+      }
+    }
   } catch {
     notice("Le stockage local est indisponible. Essaie d’ouvrir l’application dans Safari.", true);
   }

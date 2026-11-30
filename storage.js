@@ -96,14 +96,3 @@ export function loadChapterAudio(bookId, chapter) {
   return transaction(["chapterAudio"], "readonly", tx => tx.objectStore("chapterAudio").get([bookId, chapter]));
 }
 
-export function saveChapterAudio(bookId, chapter, file) {
-  return transaction(["catalog", "chapterAudio"], "readwrite", tx => {
-    const request = tx.objectStore("catalog").getKey(bookId);
-    request.onsuccess = () => {
-      if (!request.result) return;
-      tx.objectStore("chapterAudio").put({
-        bookId, name: file.name, data: file.slice(0, file.size, file.type), revision: crypto.randomUUID(),
-      }, [bookId, chapter]);
-    };
-  });
-}

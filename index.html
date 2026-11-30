@@ -63,21 +63,6 @@
         <p id="search-status" role="status"></p>
         <ul id="search-results" class="search-results"></ul>
       </details>
-      <details id="audio-panel" class="reader-panel">
-        <summary>Voix Apple écran verrouillé</summary>
-        <p>Crée une piste avec l’app Raccourcis, puis associe-la à ce chapitre.</p>
-        <ol>
-          <li>Dans Raccourcis, crée un raccourci visible dans la feuille de partage, avec une entrée de type Texte.</li>
-          <li>Ajoute « Créer un fichier audio à partir du texte » (cherche « audio »), choisis une voix française et ajoute « Enregistrer le fichier ».</li>
-          <li>Partage le texte du chapitre avec ce raccourci, puis importe l’audio depuis Fichiers.</li>
-        </ol>
-        <div class="audio-actions">
-          <button id="share-text" type="button">Partager le texte</button>
-          <button id="pick-audio" type="button">Importer la piste</button>
-          <input id="audio-file" type="file" accept="audio/*,.m4a,.mp3,.wav,.aac" hidden>
-        </div>
-        <p id="audio-file-status" role="status"></p>
-      </details>
       <p id="audio-status" class="audio-status" role="status" hidden></p>
       <audio id="audio" preload="metadata" hidden></audio>
       <div id="content" class="chapter" aria-label="Texte du chapitre"></div>
