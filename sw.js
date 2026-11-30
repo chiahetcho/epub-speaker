@@ -1,9 +1,9 @@
 const prefix = "epub-speaker:" + self.registration.scope;
-const cacheName = prefix + ":v1";
+const cacheName = prefix + ":v2";
 const root = new URL("./", self.registration.scope);
 const assets = [
   "./", "./index.html", "./app.js", "./style.css", "./epub.js", "./storage.js",
-  "./manifest.webmanifest", "./icon-192.png", "./icon-512.png", "./apple-touch-icon.png",
+  "./audio-worker.js", "./manifest.webmanifest", "./icon-192.png", "./icon-512.png", "./apple-touch-icon.png",
 ].map(path => new URL(path, root).href);
 const assetUrls = new Set(assets);
 

@@ -5,7 +5,7 @@ const element = id => document.getElementById(id);
 const ui = Object.fromEntries([
   "library", "reader", "notice", "import", "files", "empty", "books", "back", "book-title",
   "author", "percentage", "progress", "voice", "preview", "speed", "chapter", "content",
-  "previous", "play", "next",
+  "previous", "play", "next", "prepare-audio", "audio-status", "audio",
 ].map(id => [id, element(id)]));
 const synth = window.speechSynthesis;
 let voices = [];
@@ -17,6 +17,9 @@ let speechToken = 0;
 let utterance;
 let currentMark;
 let marks = [];
+let audioWorker;
+let audioTimeout;
+let track;
 
 function notice(message = "", error = false) {
   ui.notice.textContent = message;
@@ -241,7 +244,122 @@ function readCurrent() {
   });
 }
 
+function setAudioStatus(message = "") {
+  ui["audio-status"].textContent = message;
+  ui["audio-status"].hidden = !message;
+}
+
+function clearAudioWorker() {
+  audioWorker?.terminate();
+  audioWorker = undefined;
+  clearTimeout(audioTimeout);
+  ui["prepare-audio"].disabled = false;
+}
+
+function clearTrack() {
+  clearAudioWorker();
+  if (track) {
+    const { url } = track;
+    track = undefined;
+    ui.audio.pause();
+    ui.audio.removeAttribute("src");
+    ui.audio.load();
+    URL.revokeObjectURL(url);
+    if (navigator.mediaSession) navigator.mediaSession.metadata = null;
+  }
+  ui.audio.hidden = true;
+  ui["prepare-audio"].hidden = false;
+  setAudioStatus();
+}
+
+function syncAudioPosition() {
+  if (!track || !active) return;
+  // Find the last sentence whose audio has started, including after a seek.
+  let low = 0;
+  let high = track.marks.length;
+  while (low + 1 < high) {
+    const mid = Math.floor((low + high) / 2);
+    if (track.marks[mid].time <= ui.audio.currentTime) low = mid;
+    else high = mid;
+  }
+  const { chapter, sentence } = track.marks[low];
+  if (chapter === active.chapter && sentence === active.sentence) return;
+  moveTo(chapter, sentence);
+  if (document.visibilityState === "visible") revealSentence();
+}
+
+ui["prepare-audio"].onclick = () => {
+  stopSpeech();
+  clearTrack();
+  notice();
+  if (active.finished) moveTo(0, 0);
+  const sentences = [];
+  for (let chapter = active.chapter; chapter < active.sentences.length && sentences.length < 1800; chapter++) {
+    const start = chapter === active.chapter ? active.sentence : 0;
+    for (let sentence = start; sentence < active.sentences[chapter].length && sentences.length < 1800; sentence++) {
+      sentences.push({ chapter, sentence, text: active.sentences[chapter][sentence] });
+    }
+  }
+  ui["prepare-audio"].disabled = true;
+  setAudioStatus("Préparation de la piste en français…");
+  const failed = () => {
+    clearTrack();
+    setAudioStatus("Impossible de préparer l’audio. Vérifie la connexion puis réessaie.");
+  };
+  let worker;
+  try {
+    worker = new Worker(new URL("./audio-worker.js", import.meta.url), { type: "module" });
+  } catch {
+    failed();
+    return;
+  }
+  audioWorker = worker;
+  audioTimeout = setTimeout(failed, 90000);
+  worker.onerror = failed;
+  worker.onmessage = ({ data }) => {
+    if (worker !== audioWorker) return;
+    clearAudioWorker();
+    if (data.error) {
+      failed();
+      return;
+    }
+    track = { url: URL.createObjectURL(data.audio), marks: data.marks };
+    ui.audio.src = track.url;
+    ui.audio.playbackRate = Number(ui.speed.value);
+    ui.audio.hidden = false;
+    ui["prepare-audio"].hidden = true;
+    const minutes = Math.max(1, Math.round(data.duration / 60));
+    setAudioStatus("Piste prête · environ " + minutes + " min. Lance l’audio, puis verrouille l’écran.");
+  };
+  worker.postMessage(sentences);
+};
+
+ui.audio.onplay = () => {
+  if (!track || !active) return;
+  stopSpeech();
+  if (navigator.mediaSession && typeof MediaMetadata === "function") {
+    navigator.mediaSession.metadata = new MediaMetadata({
+      title: active.book.title, artist: active.book.author || "EPUB Speaker",
+    });
+  }
+};
+ui.audio.ontimeupdate = ui.audio.onpause = syncAudioPosition;
+ui.audio.onerror = () => {
+  if (!track) return;
+  clearTrack();
+  setAudioStatus("Le navigateur n’a pas pu lire la piste générée.");
+};
+ui.audio.onended = () => {
+  if (!track) return;
+  syncAudioPosition();
+  clearTrack();
+  advance();
+  setAudioStatus(active.finished ? "Livre terminé." : "Fin de la piste. Prépare la suite pour continuer.");
+};
+
 function step(direction) {
+  syncAudioPosition();
+  clearTrack();
   const playing = playback === "book";
   stopSpeech();
   const { chapter, sentence, sentences, finished } = active;
@@ -291,6 +409,8 @@ ui.files.onchange = async () => {
 };
 
 ui.back.onclick = async () => {
+  syncAudioPosition();
+  clearTrack();
   stopSpeech();
   active = undefined;
   notice();
@@ -303,6 +423,8 @@ ui.back.onclick = async () => {
 };
 
 ui.play.onclick = () => {
+  syncAudioPosition();
+  clearTrack();
   if (playback === "book") {
     stopSpeech();
     checkpoint();
@@ -318,6 +440,7 @@ ui.play.onclick = () => {
 };
 
 ui.preview.onclick = () => {
+  ui.audio.pause();
   const wasPreview = playback === "preview";
   stopSpeech();
   if (wasPreview) return;
@@ -331,6 +454,7 @@ ui.voice.onchange = ui.speed.onchange = () => {
   const playing = playback === "book";
   stopSpeech();
   setSettings();
+  if (track) ui.audio.playbackRate = Number(ui.speed.value);
   if (playing) {
     playback = "book";
     updateControls();
@@ -339,6 +463,7 @@ ui.voice.onchange = ui.speed.onchange = () => {
 };
 
 ui.chapter.onchange = () => {
+  clearTrack();
   stopSpeech();
   moveTo(Number(ui.chapter.value), 0);
   revealSentence();
@@ -348,9 +473,16 @@ ui.next.onclick = () => step(1);
 synth?.addEventListener("voiceschanged", refreshVoices);
 window.addEventListener("pageshow", refreshVoices);
 document.addEventListener("visibilitychange", () => {
-  if (document.visibilityState === "visible") refreshVoices();
+  syncAudioPosition();
+  if (document.visibilityState === "visible") {
+    refreshVoices();
+    if (ui.audio.ended && track) ui.audio.onended();
+  }
 });
-window.addEventListener("pagehide", stopSpeech);
+window.addEventListener("pagehide", () => {
+  syncAudioPosition();
+  stopSpeech();
+});
 
 async function initialize() {
   try {

@@ -20,5 +20,5 @@ Depuis ce dossier, exécute `python3 -m http.server 8000` et ouvre `http://local
 - Sur iPhone, l’import d’EPUB compressés nécessite iOS 16.4 minimum.
 - Les EPUB 2 et 3 contenant du texte XHTML sont pris en charge. Les livres protégés par DRM et les livres composés uniquement d’images ne sont pas pris en charge. Limite de 100 Mo par livre.
 - La reprise se fait au début de la phrase en cours, ou au début du segment si la phrase est très longue.
-- La continuité de la synthèse vocale lorsque l’écran est verrouillé doit être testée sur l’iPhone.
+- Pour écouter écran verrouillé, choisis **Préparer l’écoute écran verrouillé**, puis lance la piste audio. Chaque piste couvre jusqu’à 20 minutes à vitesse normale. La voix française eSpeak NG, via [Spellophone](https://github.com/Spelling-Creator/spellophone) sous GPL-3.0-or-later, est distincte des voix Apple. Le navigateur télécharge le moteur et son dictionnaire depuis jsDelivr. La conversion du texte en audio se fait sur l’appareil.
 - Pour déployer une mise à jour des fichiers, incrémente la version de `cacheName` dans `sw.js`. Une fois la nouvelle version téléchargée, ferme les instances ouvertes de l’appli puis rouvre-la.

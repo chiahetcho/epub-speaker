@@ -52,6 +52,11 @@
           <label class="chapter-select">Chapitre<select id="chapter"></select></label>
         </div>
       </section>
+      <section aria-label="Écoute écran verrouillé" class="locked-audio">
+        <button id="prepare-audio" type="button">Préparer l’écoute écran verrouillé</button>
+        <p id="audio-status" role="status" hidden></p>
+        <audio id="audio" aria-label="Piste audio du livre" controls preload="metadata" hidden></audio>
+      </section>
       <div id="content" class="chapter" aria-label="Texte du chapitre"></div>
       <div class="player">
         <div class="player-inner" role="group" aria-label="Commandes de lecture">

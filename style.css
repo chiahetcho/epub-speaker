@@ -84,3 +84,7 @@ progress::-webkit-progress-value { background: var(--green); border-radius: 20px
 }
 .player-inner { display: grid; grid-template-columns: 1fr 1.45fr 1fr; gap: 8px; max-width: 720px; margin: auto; }
 @media (max-width: 360px) { .controls { grid-template-columns: 1fr; } }
+
+.locked-audio { margin-top: 20px; }
+.locked-audio p { margin-top: 6px; color: var(--muted); font-size: .875rem; }
+.locked-audio audio { display: block; width: 100%; margin-top: 8px; }
