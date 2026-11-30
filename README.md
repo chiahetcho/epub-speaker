@@ -20,7 +20,7 @@ Depuis ce dossier, exécute `python3 -m http.server 8000` et ouvre `http://local
 - Sur iPhone, l’import d’EPUB compressés nécessite iOS 16.4 minimum.
 - Les EPUB 2 et 3 contenant du texte XHTML sont pris en charge. Les livres protégés par DRM et les livres composés uniquement d’images ne sont pas pris en charge. Limite de 100 Mo par livre.
 - La reprise se fait au début de la phrase en cours, ou au début du segment si la phrase est très longue.
-- **Lire** prépare et lance automatiquement la voix française locale pour l’écoute écran verrouillé. Le premier lancement télécharge le moteur et le modèle vocal. Attends le début de la lecture pour verrouiller l’écran.
+- **Lire** prépare et lance automatiquement la voix française locale pour l’écoute écran verrouillé. Le premier lancement télécharge le moteur et le modèle vocal. La lecture commence avec un court passage, puis l’application prépare la suite pendant l’écoute. Attends le début de la lecture pour verrouiller l’écran.
 - Le modèle [Piper Siwis](https://huggingface.co/rhasspy/piper-voices/tree/v1.0.0/fr/fr_FR/siwis/low), entraîné sur les [données SIWIS de l’Université d’Édimbourg](https://datashare.ed.ac.uk/handle/10283/2353) sous CC BY 4.0, est exécuté sur l’appareil par ONNX Runtime Web. La prononciation française est produite par [Spellophone](https://github.com/Spelling-Creator/spellophone) sous GPL-3.0-or-later.
 - Les voix Apple sont disponibles dans le menu pour l’écoute écran allumé.
 - **Chapitre précédent / suivant** va au début du chapitre voisin. La recherche couvre le texte du livre et accepte les mots sans accents.

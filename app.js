@@ -25,6 +25,7 @@ let marks = [];
 let track;
 let audioLoad = 0;
 let preparation;
+let queuedTrack;
 let priming = false;
 
 function notice(message = "", error = false) {
@@ -190,7 +191,7 @@ function updateReader() {
 }
 
 function updateControls() {
-  ui.play.textContent = preparation ? "Annuler" :
+  ui.play.textContent = preparation && !track ? "Annuler" :
     playback === "book" || (track && !ui.audio.paused) ? "⏸ Pause" :
       active?.finished ? "↻ Relire" : "▶ Lire";
   if (!active) return;
@@ -317,6 +318,7 @@ function stopPreparation() {
 
 function clearTrack() {
   stopPreparation();
+  queuedTrack = undefined;
   if (track || priming) {
     const url = track?.url;
     track = undefined;
@@ -396,61 +398,87 @@ function neuralFailed(error) {
   startSystemVoice();
 }
 
-function startNeuralVoice() {
-  clearTrack();
-  delete ui["audio-status"].dataset.error;
-  const sentences = [];
-  for (let chapter = active.chapter; chapter < active.sentences.length && sentences.length < 200; chapter++) {
-    const start = chapter === active.chapter ? active.sentence : 0;
-    for (let sentence = start; sentence < active.sentences[chapter].length && sentences.length < 200; sentence++) {
-      sentences.push({ chapter, sentence, text: active.sentences[chapter][sentence] });
-    }
-  }
-  setAudioStatus("Préparation de la voix française…");
+function primeAudio() {
   priming = true;
   if (navigator.audioSession) navigator.audioSession.type = "playback";
   ui.audio.src = new URL("./silence.wav", import.meta.url);
   ui.audio.loop = true;
   ui.audio.play().catch(() => {});
+}
+
+function playGenerated({ audio, marks }) {
+  priming = false;
+  ui.audio.loop = false;
+  track = { url: URL.createObjectURL(audio), marks, offsets: marks.map(mark => mark.time), fraction: 0 };
+  ui.audio.src = track.url;
+  ui.audio.playbackRate = Number(ui.speed.value);
+  updateControls();
+  playTrack();
+}
+
+function followingSentence({ chapter, sentence }) {
+  if (sentence + 1 < active.sentences[chapter].length) return { chapter, sentence: sentence + 1 };
+  if (chapter + 1 < active.sentences.length) return { chapter: chapter + 1, sentence: 0 };
+}
+
+function prepareBatch(position, startFast = false, bufferSeconds = 0) {
+  if (!position) return;
+  const sentences = [];
+  for (let chapter = position.chapter; chapter < active.sentences.length && sentences.length < 100; chapter++) {
+    const start = chapter === position.chapter ? position.sentence : 0;
+    for (let sentence = start; sentence < active.sentences[chapter].length && sentences.length < 100; sentence++) {
+      sentences.push({ chapter, sentence, text: active.sentences[chapter][sentence] });
+    }
+  }
+  const failed = error => {
+    if (!track) {
+      neuralFailed(error);
+      return;
+    }
+    // A failure in the next passage should not interrupt the current one.
+    stopPreparation();
+  };
   let worker;
   try {
     worker = new Worker(new URL("./audio-worker.js", import.meta.url));
   } catch (error) {
-    neuralFailed(error);
+    failed(error);
     return;
   }
-  preparation = { worker, timeout: setTimeout(neuralFailed, 180000) };
+  preparation = { worker, timeout: setTimeout(failed, 180000) };
   setPreparationMarker({ id: active.book.id, started: Date.now() });
-  checkpoint();
   updateControls();
   worker.onerror = event => {
-    if (preparation?.worker === worker) neuralFailed(event.message || "Moteur indisponible");
+    if (preparation?.worker === worker) failed(event.message || "Moteur indisponible");
   };
   worker.onmessage = ({ data }) => {
     if (preparation?.worker !== worker) return;
     if (data.phase || typeof data.seconds === "number") {
-      setAudioStatus(data.phase || "Préparation de la piste · " + data.seconds + " s générées");
+      if (!track) setAudioStatus(data.phase || "Préparation de l’audio · " + data.seconds + " s générées");
       return;
     }
     if (data.error) {
-      neuralFailed(data.error);
+      failed(data.error);
       return;
     }
-    stopPreparation();
-    priming = false;
-    ui.audio.loop = false;
-    track = {
-      url: URL.createObjectURL(data.audio),
-      marks: data.marks,
-      offsets: data.marks.map(mark => mark.time),
-      fraction: 0,
-    };
-    ui.audio.src = track.url;
-    ui.audio.playbackRate = Number(ui.speed.value);
-    updateControls();
-    playTrack();
+    if (data.final) stopPreparation();
+    if (track) {
+      queuedTrack = data;
+    } else {
+      playGenerated(data);
+      if (data.final) prepareBatch(followingSentence(data.marks.at(-1)), false, data.duration);
+    }
   };
-  worker.postMessage(sentences);
+  worker.postMessage({ sentences, startFast, bufferSeconds, playbackRate: Number(ui.speed.value) });
+}
+
+function startNeuralVoice() {
+  clearTrack();
+  delete ui["audio-status"].dataset.error;
+  setAudioStatus("Préparation de la voix française…");
+  primeAudio();
+  checkpoint();
+  prepareBatch(active, true);
 }
 
 function startChapterAudio() {
@@ -522,13 +550,30 @@ ui.audio.onerror = () => {
 };
 ui.audio.onended = () => {
   if (!track) return;
-  const generated = track.marks;
-  if (generated) {
+  if (track.marks) {
     syncAudioPosition(true);
-    clearTrack();
+    const finishedTrack = track;
+    track = undefined;
     advance();
-    if (active.finished) setAudioStatus("Livre terminé.");
-    else startNeuralVoice();
+    if (active.finished) {
+      // Restore the track briefly so cleanup clears the media element and its controls.
+      track = finishedTrack;
+      clearTrack();
+      setAudioStatus("Livre terminé.");
+      return;
+    }
+    if (queuedTrack) {
+      const next = queuedTrack;
+      queuedTrack = undefined;
+      playGenerated(next);
+      prepareBatch(followingSentence(next.marks.at(-1)), false, next.duration);
+    } else {
+      setAudioStatus("Préparation de la suite…");
+      primeAudio();
+      if (!preparation) prepareBatch(active, true);
+      updateControls();
+    }
+    URL.revokeObjectURL(finishedTrack.url);
     return;
   }
   clearTrack();
@@ -639,13 +684,13 @@ ui.back.onclick = async () => {
 };
 
 ui.play.onclick = () => {
-  if (preparation) {
-    clearTrack();
-    return;
-  }
   if (track) {
     if (ui.audio.paused) playTrack();
     else ui.audio.pause();
+    return;
+  }
+  if (preparation) {
+    clearTrack();
     return;
   }
   if (playback === "book") {
