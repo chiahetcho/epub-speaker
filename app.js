@@ -654,10 +654,7 @@ ui.play.onclick = () => {
     return;
   }
   notice();
-  if (active.finished) {
-    jumpTo(0, 0);
-    if (active.audioLoading) return;
-  }
+  if (active.finished) jumpTo(0, 0);
   if (active.chapterAudio) {
     startChapterAudio();
     return;
@@ -729,5 +726,5 @@ async function initialize() {
 }
 initialize();
 if ("serviceWorker" in navigator) {
-  navigator.serviceWorker.register("./sw.js").catch(error => console.warn("Cache hors ligne indisponible", error));
+  navigator.serviceWorker.register("./sw.js", { updateViaCache: "none" }).catch(error => console.warn("Cache hors ligne indisponible", error));
 }

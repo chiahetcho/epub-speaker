@@ -1,5 +1,5 @@
 const prefix = "epub-speaker:" + self.registration.scope;
-const cacheName = prefix + ":v9";
+const cacheName = prefix + ":v10";
 const root = new URL("./", self.registration.scope);
 const assets = [
   "./", "./index.html", "./app.js", "./style.css", "./epub.js", "./storage.js",
