@@ -4,8 +4,8 @@ import { listBooks, loadBook, addBook, deleteBook, savePosition, loadSettings, s
 
 const element = id => document.getElementById(id);
 const ui = Object.fromEntries([
-  "library", "reader", "notice", "import", "files", "empty", "books", "back", "book-title",
-  "author", "percentage", "progress", "voice", "speed", "chapter", "content",
+  "library", "reader", "notice", "reader-notice", "import", "files", "empty", "books", "back", "book-title",
+  "author", "chapter-name", "search-toggle", "search-close", "percentage", "progress", "voice", "speed", "chapter", "content",
   "previous", "play", "next", "audio-status", "audio", "search-panel", "search-form", "search-query",
   "search-status", "search-results",
 ].map(id => [id, element(id)]));
@@ -29,9 +29,10 @@ let queuedTrack;
 let priming = false;
 
 function notice(message = "", error = false) {
-  ui.notice.textContent = message;
-  ui.notice.classList.toggle("error", error);
-  ui.notice.hidden = !message;
+  const target = ui.reader.hidden ? ui.notice : ui["reader-notice"];
+  target.textContent = message;
+  target.classList.toggle("error", error);
+  target.hidden = !message;
 }
 
 function errorMessage(error, fallback) {
@@ -132,19 +133,19 @@ async function openBook(record) {
     active = { book, sentences, offsets, total, ...position };
     ui["book-title"].textContent = book.title;
     ui.author.textContent = book.author;
-    ui.author.hidden = !book.author;
     ui.chapter.replaceChildren(...book.chapters.map((chapter, index) =>
       option("　".repeat(Math.min(chapter.level || 0, 6)) + chapter.title, index)));
     ui.library.hidden = true;
     ui.reader.hidden = false;
+    document.body.classList.add("reading");
     refreshVoices();
     renderChapter();
-    ui["search-panel"].open = false;
+    setSearchOpen(false);
     ui["search-query"].value = "";
     ui["search-status"].textContent = "";
     ui["search-results"].replaceChildren();
     refreshChapterAudio();
-    ui["book-title"].focus();
+    ui["book-title"].focus({ preventScroll: true });
     if (record.percent || active.sentence) revealSentence();
   } catch (error) {
     notice(errorMessage(error, "Impossible d’ouvrir ce livre."), true);
@@ -156,6 +157,7 @@ async function openBook(record) {
 function renderChapter() {
   const { book, chapter } = active;
   ui.chapter.value = String(chapter);
+  ui["chapter-name"].textContent = book.chapters[chapter].title;
   currentMark = undefined;
   marks = [];
   const paragraphs = document.createDocumentFragment();
@@ -172,6 +174,7 @@ function renderChapter() {
     paragraphs.append(p);
   }
   ui.content.replaceChildren(paragraphs);
+  ui.content.scrollTop = 0;
   updateReader();
 }
 
@@ -191,9 +194,11 @@ function updateReader() {
 }
 
 function updateControls() {
-  ui.play.textContent = preparation && !track ? "Annuler" :
-    playback === "book" || (track && !ui.audio.paused) ? "⏸ Pause" :
-      active?.finished ? "↻ Relire" : "▶ Lire";
+  const state = preparation && !track ? "cancel" :
+    playback === "book" || (track && !ui.audio.paused) ? "pause" : "play";
+  ui.play.dataset.state = state;
+  ui.play.setAttribute("aria-label", state === "cancel" ? "Annuler la préparation" :
+    state === "pause" ? "Pause" : active?.finished ? "Relire" : "Lire");
   if (!active) return;
   ui.play.disabled = !track && !preparation && active.audioLoading;
   ui.previous.disabled = active.chapter === 0;
@@ -201,7 +206,12 @@ function updateControls() {
 }
 
 function revealSentence() {
-  currentMark?.scrollIntoView({ block: "nearest" });
+  if (!currentMark) return;
+  const pane = ui.content.getBoundingClientRect();
+  const mark = currentMark.getBoundingClientRect();
+  const margin = 16;
+  if (mark.top < pane.top + margin) ui.content.scrollTop += mark.top - pane.top - margin;
+  else if (mark.bottom > pane.bottom - margin) ui.content.scrollTop += mark.bottom - pane.bottom + margin;
 }
 
 function checkpoint() {
@@ -596,6 +606,19 @@ function jumpTo(chapter, sentence = 0) {
   revealSentence();
 }
 
+function setSearchOpen(open, restoreFocus = false) {
+  ui["search-panel"].hidden = !open;
+  ui.content.inert = open;
+  ui["search-toggle"].setAttribute("aria-expanded", String(open));
+  if (open) ui["search-query"].focus({ preventScroll: true });
+  else if (restoreFocus) ui["search-toggle"].focus({ preventScroll: true });
+}
+
+ui["search-toggle"].onclick = () => setSearchOpen(ui["search-panel"].hidden, true);
+ui["search-close"].onclick = () => setSearchOpen(false, true);
+ui["search-panel"].onkeydown = event => {
+  if (event.key === "Escape") setSearchOpen(false, true);
+};
 ui["search-form"].onsubmit = event => {
   event.preventDefault();
   if (!active) return;
@@ -619,7 +642,7 @@ ui["search-form"].onsubmit = event => {
     excerpt.textContent = found.length > 360 ? found.slice(0, 359) + "…" : found;
     button.append(title, excerpt);
     button.onclick = () => {
-      ui["search-panel"].open = false;
+      setSearchOpen(false);
       jumpTo(chapter, sentence);
       if (currentMark) {
         currentMark.tabIndex = -1;
@@ -676,6 +699,7 @@ ui.back.onclick = async () => {
   active = undefined;
   notice();
   ui.reader.hidden = true;
+  document.body.classList.remove("reading");
   ui.library.hidden = false;
   try { await refreshLibrary(); }
   catch { notice("Impossible d’actualiser la bibliothèque.", true); }
