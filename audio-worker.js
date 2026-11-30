@@ -52,7 +52,7 @@ self.onmessage = async ({ data: sentences }) => {
       voiceAsset("").then(res => res.arrayBuffer()),
       createPiperPhonemize({
         locateFile: file => phonemizer + file,
-        print: line => phonemes.push(JSON.parse(line).phoneme_ids),
+        print: line => phonemes.push(JSON.parse(line).phonemes),
       }),
     ]);
     stage = "initialisation de la voix";
@@ -80,7 +80,16 @@ self.onmessage = async ({ data: sentences }) => {
       }
       stage = "synthèse";
       for (let i = 0; i < batch.length; i++) {
-        const ids = BigInt64Array.from(phonemes[i], BigInt);
+        // The phonemizer and this model can use different numeric dictionaries.
+        // Encode the symbols using the voice model's own mapping.
+        const mapping = config.phoneme_id_map;
+        const pad = mapping["_"];
+        const tokens = [...mapping["^"], ...pad];
+        for (const phoneme of Array.from(phonemes[i]).flat()) {
+          if (Object.hasOwn(mapping, phoneme)) tokens.push(...mapping[phoneme], ...pad);
+        }
+        tokens.push(...mapping["$"]);
+        const ids = BigInt64Array.from(tokens, BigInt);
         const { output } = await session.run({
           input: new ort.Tensor("int64", ids, [1, ids.length]),
           input_lengths: new ort.Tensor("int64", [BigInt(ids.length)], [1]),
