@@ -1,5 +1,5 @@
 const prefix = "epub-speaker:" + self.registration.scope;
-const cacheName = prefix + ":v5";
+const cacheName = prefix + ":v6";
 const root = new URL("./", self.registration.scope);
 const assets = [
   "./", "./index.html", "./app.js", "./style.css", "./epub.js", "./storage.js",
@@ -8,7 +8,7 @@ const assets = [
 const assetUrls = new Set(assets);
 
 self.addEventListener("install", event => {
-  event.waitUntil(caches.open(cacheName).then(cache => cache.addAll(assets)));
+  event.waitUntil(caches.open(cacheName).then(cache => cache.addAll(assets.map(url => new Request(url, { cache: "reload" })))));
 });
 
 self.addEventListener("activate", event => {

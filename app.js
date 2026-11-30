@@ -319,6 +319,7 @@ function prepareAudio() {
       sentences.push({ chapter, sentence, text: active.sentences[chapter][sentence] });
     }
   }
+  delete ui["audio-status"].dataset.error;
   setAudioStatus("Chargement de la voix française…");
   // Safari grants playback permission to the audio element used by this tap.
   // Keep the same element when the generated track is ready.
@@ -328,7 +329,10 @@ function prepareAudio() {
   ui.audio.loop = true;
   ui.audio.play().catch(() => {});
   const failed = error => {
-    if (error) console.warn("Impossible de préparer l’audio", error.message || error);
+    if (error) {
+      ui["audio-status"].dataset.error = error.message || String(error);
+      console.warn("Impossible de préparer l’audio", error.message || error);
+    }
     clearTrack();
     setAudioStatus("Impossible de préparer l’audio. Vérifie la connexion puis réessaie.");
   };
@@ -342,7 +346,7 @@ function prepareAudio() {
   audioWorker = worker;
   updateControls();
   audioTimeout = setTimeout(failed, 180000);
-  worker.onerror = failed;
+  worker.onerror = event => failed(event.message || "Worker indisponible");
   worker.onmessage = ({ data }) => {
     if (worker !== audioWorker) return;
     if (typeof data.seconds === "number") {

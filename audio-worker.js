@@ -13,8 +13,8 @@ async function voiceAsset(suffix) {
   } catch {
     // Download normally if Cache Storage is unavailable.
   }
-  let response = await fetch(url);
-  if (response.status === 403) response = await fetch(url + "?download=true");
+  let response = await fetch(url).catch(() => null);
+  if (!response?.ok) response = await fetch(url + "?download=true&retry=" + Date.now());
   if (!response.ok) throw new Error("Voice download failed: " + response.status);
   if (cache) cache.put(url, response.clone()).catch(() => {});
   return response;
