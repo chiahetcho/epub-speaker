@@ -42,8 +42,7 @@
         <div class="progress-label"><label for="progress">Progression</label><span id="percentage"></span></div>
         <progress id="progress" max="100"></progress>
         <div class="controls">
-          <label>Voix française<select id="voice"></select></label>
-          <button id="preview" type="button">Écouter un aperçu</button>
+          <label>Voix<select id="voice"></select></label>
           <label>Vitesse<select id="speed">
             <option value="0.75">0,75×</option><option value="0.9">0,9×</option>
             <option value="1" selected>1×</option><option value="1.15">1,15×</option>
@@ -52,11 +51,8 @@
           <label class="chapter-select">Chapitre<select id="chapter"></select></label>
         </div>
       </section>
-      <section aria-label="Écoute écran verrouillé" class="locked-audio">
-        <button id="prepare-audio" type="button">Préparer l’écoute écran verrouillé</button>
-        <p id="audio-status" role="status" hidden></p>
-        <audio id="audio" aria-label="Piste audio du livre" controls preload="metadata" hidden></audio>
-      </section>
+      <p id="audio-status" class="audio-status" role="status" hidden></p>
+      <audio id="audio" preload="metadata" hidden></audio>
       <div id="content" class="chapter" aria-label="Texte du chapitre"></div>
       <div class="player">
         <div class="player-inner" role="group" aria-label="Commandes de lecture">

@@ -1,16 +1,17 @@
-import { readEpub } from "./epub.js";
-import { listBooks, loadBook, addBook, deleteBook, savePosition, loadSettings, saveSettings } from "./storage.js";
+import { chapterVersion, readEpub, relocatePosition } from "./epub.js";
+import { listBooks, loadBook, addBook, deleteBook, savePosition, loadSettings, saveSettings, updateChapters } from "./storage.js";
 
 const element = id => document.getElementById(id);
 const ui = Object.fromEntries([
   "library", "reader", "notice", "import", "files", "empty", "books", "back", "book-title",
-  "author", "percentage", "progress", "voice", "preview", "speed", "chapter", "content",
-  "previous", "play", "next", "prepare-audio", "audio-status", "audio",
+  "author", "percentage", "progress", "voice", "speed", "chapter", "content",
+  "previous", "play", "next", "audio-status", "audio",
 ].map(id => [id, element(id)]));
 const synth = window.speechSynthesis;
 const mediaSession = navigator.mediaSession;
 let voices = [];
-let settings = { voice: "", rate: 1 };
+const piperVoice = "piper";
+let settings = { voice: piperVoice, rate: 1 };
 let active;
 let opening = false;
 let playback = "";
@@ -21,6 +22,7 @@ let marks = [];
 let audioWorker;
 let audioTimeout;
 let track;
+let priming = false;
 
 function notice(message = "", error = false) {
   ui.notice.textContent = message;
@@ -39,17 +41,14 @@ function option(label, value) {
 
 function refreshVoices() {
   voices = (synth?.getVoices() || []).filter(voice => /^fr(?:[-_]|$)/i.test(voice.lang) && voice.localService);
-  const selected = voices.find(voice => voice.voiceURI === settings.voice) ||
-    voices.find(voice => voice.lang.toLowerCase() === "fr-fr") || voices[0];
-  ui.voice.replaceChildren(...voices.map(voice => option(voice.name + " (" + voice.lang + ")", voice.voiceURI)));
-  if (selected) ui.voice.value = selected.voiceURI;
-  else ui.voice.add(option("Aucune voix française locale", ""));
-  ui.voice.disabled = !selected;
+  ui.voice.replaceChildren(option("Siwis · écoute écran verrouillé", piperVoice), ...voices.map(voice =>
+    option(voice.name + " · écran allumé", voice.voiceURI)));
+  ui.voice.value = voices.some(voice => voice.voiceURI === settings.voice) ? settings.voice : piperVoice;
   updateControls();
 }
 
 function setSettings() {
-  settings = { voice: ui.voice.value, rate: Number(ui.speed.value) };
+  settings = { voice: ui.voice.value, rate: Number(ui.speed.value), pickerVersion: 1 };
   saveSettings(settings).catch(() => notice("Les réglages de voix n’ont pas pu être enregistrés.", true));
 }
 
@@ -98,8 +97,21 @@ async function openBook(record) {
   opening = true;
   notice();
   try {
-    const book = await loadBook(record.id);
+    let book = await loadBook(record.id);
     if (!book) throw new Error("Ce livre n’est plus dans la bibliothèque.");
+    let position = record.position;
+    if (book.epub && book.chapterVersion !== chapterVersion) {
+      try {
+        const revised = await readEpub(book.epub, book.title);
+        const relocated = relocatePosition(revised.chapters, book.chapters, position);
+        const updated = { ...book, chapters: revised.chapters, chapterVersion };
+        await updateChapters(updated, relocated);
+        book = updated;
+        position = relocated;
+      } catch (error) {
+        console.warn("Impossible de mettre à jour les chapitres", error);
+      }
+    }
     const sentences = book.chapters.map(chapter => chapter.groups.flat());
     let total = 0;
     const offsets = sentences.map(chapter => {
@@ -107,11 +119,12 @@ async function openBook(record) {
       total += chapter.length;
       return offset;
     });
-    active = { book, sentences, offsets, total, ...record.position };
+    active = { book, sentences, offsets, total, ...position };
     ui["book-title"].textContent = book.title;
     ui.author.textContent = book.author;
     ui.author.hidden = !book.author;
-    ui.chapter.replaceChildren(...book.chapters.map((chapter, index) => option(chapter.title, index)));
+    ui.chapter.replaceChildren(...book.chapters.map((chapter, index) =>
+      option("　".repeat(Math.min(chapter.level || 0, 6)) + chapter.title, index)));
     ui.library.hidden = true;
     ui.reader.hidden = false;
     refreshVoices();
@@ -163,11 +176,9 @@ function updateReader() {
 }
 
 function updateControls() {
-  ui.play.disabled = !voices.length;
-  ui.preview.disabled = !voices.length;
-  ui.play.textContent = playback === "book" ? "⏸ Pause" :
-    active?.finished ? "↻ Relire" : "▶ Lire";
-  ui.preview.textContent = playback === "preview" ? "Arrêter l’aperçu" : "Écouter un aperçu";
+  ui.play.textContent = audioWorker ? "Annuler" :
+    playback === "book" || (track && !ui.audio.paused) ? "⏸ Pause" :
+      active?.finished ? "↻ Relire" : "▶ Lire";
   if (!active) return;
   const index = active.offsets[active.chapter] + active.sentence;
   ui.previous.disabled = !active.finished && index === 0;
@@ -254,18 +265,20 @@ function clearAudioWorker() {
   audioWorker?.terminate();
   audioWorker = undefined;
   clearTimeout(audioTimeout);
-  ui["prepare-audio"].disabled = false;
+
 }
 
 function clearTrack() {
   clearAudioWorker();
-  if (track) {
-    const { url } = track;
+  if (track || priming) {
+    const url = track?.url;
     track = undefined;
+    priming = false;
+    ui.audio.loop = false;
     ui.audio.pause();
     ui.audio.removeAttribute("src");
     ui.audio.load();
-    URL.revokeObjectURL(url);
+    if (url) URL.revokeObjectURL(url);
     if (mediaSession) {
       mediaSession.setActionHandler("play", null);
       mediaSession.setActionHandler("pause", null);
@@ -274,9 +287,8 @@ function clearTrack() {
     }
     if (navigator.audioSession) navigator.audioSession.type = "auto";
   }
-  ui.audio.hidden = true;
-  ui["prepare-audio"].hidden = false;
   setAudioStatus();
+  updateControls();
 }
 
 function syncAudioPosition() {
@@ -295,59 +307,78 @@ function syncAudioPosition() {
   if (document.visibilityState === "visible") revealSentence();
 }
 
-ui["prepare-audio"].onclick = () => {
+function prepareAudio() {
   stopSpeech();
   clearTrack();
   notice();
   if (active.finished) moveTo(0, 0);
   const sentences = [];
-  for (let chapter = active.chapter; chapter < active.sentences.length && sentences.length < 1800; chapter++) {
+  for (let chapter = active.chapter; chapter < active.sentences.length && sentences.length < 300; chapter++) {
     const start = chapter === active.chapter ? active.sentence : 0;
-    for (let sentence = start; sentence < active.sentences[chapter].length && sentences.length < 1800; sentence++) {
+    for (let sentence = start; sentence < active.sentences[chapter].length && sentences.length < 300; sentence++) {
       sentences.push({ chapter, sentence, text: active.sentences[chapter][sentence] });
     }
   }
-  ui["prepare-audio"].disabled = true;
-  setAudioStatus("Préparation de la piste en français…");
+  setAudioStatus("Chargement de la voix française…");
+  // Safari grants playback permission to the audio element used by this tap.
+  // Keep the same element when the generated track is ready.
+  priming = true;
+  if (navigator.audioSession) navigator.audioSession.type = "playback";
+  ui.audio.src = new URL("./silence.wav", import.meta.url);
+  ui.audio.loop = true;
+  ui.audio.play().catch(() => {});
   const failed = () => {
     clearTrack();
     setAudioStatus("Impossible de préparer l’audio. Vérifie la connexion puis réessaie.");
   };
   let worker;
   try {
-    worker = new Worker(new URL("./audio-worker.js", import.meta.url), { type: "module" });
+    worker = new Worker(new URL("./audio-worker.js", import.meta.url));
   } catch {
     failed();
     return;
   }
   audioWorker = worker;
-  audioTimeout = setTimeout(failed, 90000);
+  updateControls();
+  audioTimeout = setTimeout(failed, 180000);
   worker.onerror = failed;
   worker.onmessage = ({ data }) => {
     if (worker !== audioWorker) return;
+    if (typeof data.seconds === "number") {
+      setAudioStatus("Préparation de la piste · " + data.seconds + " s générées");
+      return;
+    }
     clearAudioWorker();
     if (data.error) {
       failed();
       return;
     }
+    priming = false;
+    ui.audio.loop = false;
     track = { url: URL.createObjectURL(data.audio), marks: data.marks };
-    if (navigator.audioSession) navigator.audioSession.type = "playback";
     ui.audio.src = track.url;
     ui.audio.playbackRate = Number(ui.speed.value);
-    ui.audio.hidden = false;
-    ui["prepare-audio"].hidden = true;
-    const minutes = Math.max(1, Math.round(data.duration / 60));
-    setAudioStatus("Piste prête · environ " + minutes + " min. Lance l’audio, puis verrouille l’écran.");
+    setAudioStatus();
+    updateControls();
+    playTrack();
   };
   worker.postMessage(sentences);
-};
+}
+
+function playTrack() {
+  const current = track;
+  ui.audio.play().catch(() => {
+    if (track === current) setAudioStatus("Piste prête. Appuie sur Lire pour la lancer.");
+    updateControls();
+  });
+}
 
 ui.audio.onplay = () => {
   if (!track || !active) return;
   stopSpeech();
   if (!mediaSession) return;
   mediaSession.setActionHandler("play", () => {
-    if (track) ui.audio.play().catch(() => setAudioStatus("Relance la piste depuis l’application."));
+    if (track) playTrack();
   });
   mediaSession.setActionHandler("pause", () => {
     if (track) ui.audio.pause();
@@ -361,12 +392,16 @@ ui.audio.onplay = () => {
   }
 };
 ui.audio.onplaying = () => {
-  if (track && mediaSession) mediaSession.playbackState = "playing";
+  if (!track) return;
+  if (mediaSession) mediaSession.playbackState = "playing";
+  setAudioStatus();
+  updateControls();
 };
 ui.audio.ontimeupdate = syncAudioPosition;
 ui.audio.onpause = () => {
   if (track && mediaSession) mediaSession.playbackState = "paused";
   syncAudioPosition();
+  updateControls();
 };
 ui.audio.onerror = () => {
   if (!track) return;
@@ -378,7 +413,7 @@ ui.audio.onended = () => {
   syncAudioPosition();
   clearTrack();
   advance();
-  setAudioStatus(active.finished ? "Livre terminé." : "Fin de la piste. Prépare la suite pour continuer.");
+  setAudioStatus(active.finished ? "Livre terminé." : "Fin de la piste. Appuie sur Lire pour continuer.");
 };
 
 function step(direction) {
@@ -447,14 +482,24 @@ ui.back.onclick = async () => {
 };
 
 ui.play.onclick = () => {
-  syncAudioPosition();
-  clearTrack();
+  if (audioWorker) {
+    clearTrack();
+    return;
+  }
+  if (track) {
+    if (ui.audio.paused) playTrack();
+    else ui.audio.pause();
+    return;
+  }
   if (playback === "book") {
     stopSpeech();
     checkpoint();
     return;
   }
-  stopSpeech();
+  if (ui.voice.value === piperVoice) {
+    prepareAudio();
+    return;
+  }
   notice();
   if (active.finished) moveTo(0, 0);
   playback = "book";
@@ -463,23 +508,18 @@ ui.play.onclick = () => {
   readCurrent();
 };
 
-ui.preview.onclick = () => {
-  ui.audio.pause();
-  const wasPreview = playback === "preview";
-  stopSpeech();
-  if (wasPreview) return;
-  notice();
-  playback = "preview";
-  updateControls();
-  speak("Bonjour ! Voici un aperçu de la voix qui lira tes livres.", stopSpeech);
-};
-
-ui.voice.onchange = ui.speed.onchange = () => {
-  const playing = playback === "book";
+ui.voice.onchange = () => {
+  syncAudioPosition();
+  clearTrack();
   stopSpeech();
   setSettings();
+};
+
+ui.speed.onchange = () => {
+  setSettings();
   if (track) ui.audio.playbackRate = Number(ui.speed.value);
-  if (playing) {
+  if (playback === "book") {
+    stopSpeech();
     playback = "book";
     updateControls();
     readCurrent();
@@ -510,7 +550,8 @@ window.addEventListener("pagehide", () => {
 
 async function initialize() {
   try {
-    settings = await loadSettings() || settings;
+    const saved = await loadSettings();
+    if (saved) settings = { ...saved, voice: saved.pickerVersion ? saved.voice : piperVoice };
     ui.speed.value = String(settings.rate);
     refreshVoices();
     await refreshLibrary();

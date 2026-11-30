@@ -1,26 +1,99 @@
-const packageUrl = "https://cdn.jsdelivr.net/npm/@spelling-creator/spellophone@0.2.1/";
+const phonemizer = "https://cdn.jsdelivr.net/npm/@diffusionstudio/piper-wasm@1.0.0/build/";
+const runtime = "https://cdn.jsdelivr.net/npm/onnxruntime-web@1.17.3/dist/";
+const model = "https://huggingface.co/rhasspy/piper-voices/resolve/v1.0.0/fr/fr_FR/siwis/low/fr_FR-siwis-low.onnx";
+const maxSeconds = 300;
+
+async function voiceAsset(suffix) {
+  const url = model + suffix;
+  let cache;
+  try {
+    cache = await caches.open("epub-speaker:siwis:v1");
+    const cached = await cache.match(url);
+    if (cached) return cached;
+  } catch {
+    // Download normally if Cache Storage is unavailable.
+  }
+  const response = await fetch(url);
+  if (!response.ok) throw new Error("Voice download failed: " + response.status);
+  if (cache) cache.put(url, response.clone()).catch(() => {});
+  return response;
+}
+
+function wav(samples, rate) {
+  const bytes = new Uint8Array(44);
+  const header = new DataView(bytes.buffer);
+  const size = samples.length * 2;
+  bytes.set([82, 73, 70, 70], 0); // RIFF
+  bytes.set([87, 65, 86, 69, 102, 109, 116, 32], 8); // WAVEfmt
+  header.setUint32(4, size + 36, true);
+  header.setUint32(16, 16, true);
+  header.setUint16(20, 1, true);
+  header.setUint16(22, 1, true);
+  header.setUint32(24, rate, true);
+  header.setUint32(28, rate * 2, true);
+  header.setUint16(32, 2, true);
+  header.setUint16(34, 16, true);
+  bytes.set([100, 97, 116, 97], 36); // data
+  header.setUint32(40, size, true);
+  return new Blob([bytes, samples], { type: "audio/wav" });
+}
 
 self.onmessage = async ({ data: sentences }) => {
   try {
-    const { createEspeak, encodeWav } = await import(packageUrl + "dist/browser.js");
-    const espeak = await createEspeak({
-      dataUrl: packageUrl + "espeak-ng-data/",
-      wasmUrl: packageUrl + "wasm/espeak-ng.wasm",
-      languages: ["fr"],
-    });
-    espeak.setVoice("fr-fr");
-
+    importScripts(runtime + "ort.wasm.min.js", phonemizer + "piper_phonemize.js");
+    ort.env.wasm.numThreads = 1;
+    ort.env.wasm.wasmPaths = runtime;
+    const phonemes = [];
+    const [config, weights, piper] = await Promise.all([
+      voiceAsset(".json").then(res => res.json()),
+      voiceAsset("").then(res => res.arrayBuffer()),
+      createPiperPhonemize({
+        locateFile: file => phonemizer + file,
+        print: line => phonemes.push(JSON.parse(line).phoneme_ids),
+      }),
+    ]);
+    const session = await ort.InferenceSession.create(weights, { executionProviders: ["wasm"] });
+    const rate = config.audio.sample_rate;
+    const { noise_scale, length_scale, noise_w } = config.inference;
+    const scales = new ort.Tensor("float32", [noise_scale, length_scale, noise_w]);
     const chunks = [];
     const marks = [];
     let length = 0;
-    let rate = 0;
-    for (const { chapter, sentence, text } of sentences) {
-      const { samples, sampleRate } = espeak.synthesize(text);
-      rate = sampleRate;
-      if (length && (length + samples.length) / rate > 20 * 60) break;
-      marks.push({ chapter, sentence, time: length / rate });
-      chunks.push(samples.slice());
-      length += samples.length;
+    let elapsedSecond = -1;
+    let synthesized = 0;
+    // Bound preparation time on slower phones while yielding a substantial initial track.
+    const started = Date.now();
+    for (let start = 0; start < sentences.length; start += 12) {
+      const batch = sentences.slice(start, start + 12);
+      phonemes.length = 0;
+      const result = piper.callMain([
+        "--espeak_data", "/espeak-ng-data", "--language", config.espeak.voice,
+        "--input", JSON.stringify(batch.map(({ text }) => ({ text }))),
+      ]);
+      if (result !== 0 || phonemes.length !== batch.length) throw new Error("Phonemization failed");
+      for (let i = 0; i < batch.length; i++) {
+        const ids = BigInt64Array.from(phonemes[i], BigInt);
+        const { output } = await session.run({
+          input: new ort.Tensor("int64", ids, [1, ids.length]),
+          input_lengths: new ort.Tensor("int64", [BigInt(ids.length)], [1]),
+          scales,
+        });
+        const pcm = Int16Array.from(output.data, sample => Math.round(Math.max(-1, Math.min(1, sample)) * 32767));
+        if (!pcm.length) throw new Error("Empty speech");
+        if (length && (length + pcm.length) / rate > maxSeconds) break;
+        const { chapter, sentence } = batch[i];
+        marks.push({ chapter, sentence, time: length / rate });
+        chunks.push(pcm);
+        length += pcm.length;
+        synthesized++;
+        const seconds = Math.floor(length / rate);
+        if (seconds !== elapsedSecond) {
+          elapsedSecond = seconds;
+          self.postMessage({ seconds });
+        }
+        if (seconds >= 20 && Date.now() - started > 35000) break;
+      }
+      if (synthesized < start + batch.length || Date.now() - started > 35000) break;
     }
     if (!length) throw new Error("No audio generated");
     const samples = new Int16Array(length);
@@ -29,10 +102,9 @@ self.onmessage = async ({ data: sentences }) => {
       samples.set(chunk, offset);
       offset += chunk.length;
     }
-    const audio = new Blob([encodeWav(samples, rate)], { type: "audio/wav" });
-    self.postMessage({ audio, marks, duration: length / rate });
+    self.postMessage({ audio: wav(samples, rate), marks, duration: length / rate });
   } catch (error) {
-    console.error("Erreur de synthèse locale", error);
+    console.error("Erreur Piper", error);
     self.postMessage({ error: true });
   }
 };

@@ -112,15 +112,78 @@ function parseXml(bytes) {
 const elements = (root, name) => Array.from(root.getElementsByTagNameNS("*", name));
 const first = (root, name) => elements(root, name)[0];
 
-function archivePath(base, href) {
-  const directory = base.split("/").slice(0, -1).map(encodeURIComponent).join("/");
-  const url = new URL(href, "https://epub.invalid/" + (directory ? directory + "/" : ""));
+function archiveTarget(base, href) {
+  const escaped = base.split("/").map(encodeURIComponent).join("/");
+  const url = new URL(href, "https://epub.invalid/" + escaped);
   if (url.origin !== "https://epub.invalid") throw new Error("Cet EPUB référence un chapitre externe.");
-  return decodeURIComponent(url.pathname.slice(1));
+  return { path: decodeURIComponent(url.pathname.slice(1)), id: decodeURIComponent(url.hash.slice(1)) };
 }
 
-function paragraphs(body) {
+const archivePath = (base, href) => archiveTarget(base, href).path;
+const epubNamespace = "http://www.idpf.org/2007/ops";
+const children = (node, name) => Array.from(node?.children || []).filter(child => child.localName === name);
+const cleanTitle = text => text?.replace(/\s+/g, " ").trim();
+
+async function readNavigation(zip, items, spine, packagePath) {
+  const targets = new Map();
+  let entries = [];
+  const nav = Array.from(items.values()).find(item => /(?:^|\s)nav(?:\s|$)/.test(item.getAttribute("properties") || ""));
+  const ncx = items.get(spine.getAttribute("toc")) ||
+    Array.from(items.values()).find(item => item.getAttribute("media-type") === "application/x-dtbncx+xml");
+  if (nav) {
+    try {
+      const path = archivePath(packagePath, nav.getAttribute("href"));
+      const doc = parseXml(await zip.read(path));
+      const toc = elements(doc, "nav").find(node =>
+        (node.getAttributeNS(epubNamespace, "type") || node.getAttribute("epub:type") || "").split(/\s+/).includes("toc") ||
+        node.getAttribute("role") === "doc-toc");
+      function visit(list, level, parentTitle = "") {
+        for (const li of children(list, "li")) {
+          const link = children(li, "a")[0];
+          const label = cleanTitle((link || children(li, "span")[0])?.textContent);
+          if (link && label) entries.push({ path, href: link.getAttribute("href"), title: label, level, parentTitle });
+          for (const nested of children(li, "ol")) visit(nested, level + 1, label || parentTitle);
+        }
+      }
+      visit(children(toc, "ol")[0], 0);
+    } catch {
+      entries = [];
+    }
+  }
+  if (!entries.length && ncx) {
+    try {
+      const path = archivePath(packagePath, ncx.getAttribute("href"));
+      const doc = parseXml(await zip.read(path));
+      function visit(parent, level, parentTitle = "") {
+        for (const point of children(parent, "navPoint")) {
+          const title = cleanTitle(children(point, "navLabel")[0]?.textContent);
+          const href = children(point, "content")[0]?.getAttribute("src");
+          if (href && title) entries.push({ path, href, title, level, parentTitle });
+          visit(point, level + 1, title || parentTitle);
+        }
+      }
+      visit(first(doc, "navMap"), 0);
+    } catch {
+      entries = [];
+    }
+  }
+  for (const entry of entries) {
+    if (!entry.href) continue;
+    try {
+      const { path, id } = archiveTarget(entry.path, entry.href);
+      if (!targets.has(path)) targets.set(path, []);
+      targets.get(path).push({ id, title: entry.title, level: entry.level, parentTitle: entry.parentTitle });
+    } catch {
+      // Unresolvable table-of-contents links do not invalidate the book text.
+    }
+  }
+  return targets;
+}
+
+function paragraphs(body, entries) {
   const output = [];
+  const anchors = new Map();
+  const ids = new Set(entries.map(entry => entry.id).filter(Boolean));
   let line = "";
   const blocks = /^(article|aside|blockquote|br|dd|div|dl|dt|figcaption|h[1-6]|hr|li|ol|p|pre|section|table|td|th|tr|ul)$/;
   function flush() {
@@ -136,13 +199,19 @@ function paragraphs(body) {
     const tag = node.localName;
     if (!tag || /^(script|style|svg|noscript|iframe|audio|video|rt|rp)$/.test(tag) ||
         node.hasAttribute("hidden") || node.getAttribute("aria-hidden") === "true") return;
+    const id = node.getAttribute("id") || node.getAttributeNS("http://www.w3.org/XML/1998/namespace", "id") ||
+      (tag === "a" ? node.getAttribute("name") : null);
+    if (ids.has(id) && !anchors.has(id)) {
+      flush();
+      anchors.set(id, output.length);
+    }
     if (blocks.test(tag)) flush();
     for (const child of node.childNodes) visit(child);
     if (blocks.test(tag)) flush();
   }
   visit(body);
   flush();
-  return output;
+  return { rows: output, anchors };
 }
 
 export function splitSentences(text, segmenter) {
@@ -153,7 +222,9 @@ export function splitSentences(text, segmenter) {
     .map(part => part.trim()).filter(Boolean);
 }
 
-export async function readEpub(file) {
+export const chapterVersion = 2;
+
+export async function readEpub(file, fallbackTitle = "") {
   if (file.size > 100 * MiB) throw new Error("Choisis un EPUB de 100 Mo maximum.");
   const zip = new Zip(await file.arrayBuffer());
   const container = parseXml(await zip.read("META-INF/container.xml"));
@@ -171,7 +242,9 @@ export async function readEpub(file) {
     try { segmenter = new Intl.Segmenter(language, { granularity: "sentence" }); }
     catch { segmenter = new Intl.Segmenter("fr", { granularity: "sentence" }); }
   }
+  const navigation = await readNavigation(zip, items, spine, packagePath);
   const chapters = [];
+  let hasIndexedChapter = false;
   let textSize = 0;
   for (const ref of elements(spine, "itemref")) {
     const item = items.get(ref.getAttribute("idref"));
@@ -180,22 +253,83 @@ export async function readEpub(file) {
         !["application/xhtml+xml", "text/html"].includes(item.getAttribute("media-type"))) continue;
     const href = item.getAttribute("href");
     if (!href) continue;
-    const doc = parseXml(await zip.read(archivePath(packagePath, href)));
+    const path = archivePath(packagePath, href);
+    const entries = navigation.get(path) || [];
+    const doc = parseXml(await zip.read(path));
     const body = first(doc, "body");
     if (!body) continue;
-    const rows = paragraphs(body);
+    const { rows, anchors } = paragraphs(body, entries);
     textSize += rows.reduce((size, row) => size + row.length, 0);
     if (textSize > 12 * MiB) throw new Error("Le texte de cet EPUB dépasse la taille prise en charge.");
-    const groups = rows.map(row => splitSentences(row, segmenter)).filter(row => row.length);
-    if (!groups.length) continue;
-    const heading = body.querySelector("h1, h2, h3, h4, h5, h6");
-    const title = heading?.textContent.trim() || first(doc, "title")?.textContent.trim();
-    chapters.push({ title: title || "Chapitre " + (chapters.length + 1), groups });
+    if (!rows.length) continue;
+    const boundaries = new Map();
+    for (const entry of entries) {
+      const row = entry.id ? anchors.get(entry.id) : 0;
+      if (row === undefined || row >= rows.length) continue;
+      const existing = boundaries.get(row);
+      if (!existing || existing.level < entry.level) {
+        const parentTitle = existing?.title || entry.parentTitle;
+        const title = entry.level && parentTitle && parentTitle !== entry.title &&
+          (existing || !entries.some(candidate => candidate.title === parentTitle)) ?
+          parentTitle + " › " + entry.title : entry.title;
+        boundaries.set(row, { title, level: entry.level });
+      }
+    }
+    const indices = Array.from(boundaries.keys()).sort((a, b) => a - b);
+    if (indices[0] !== 0) indices.unshift(0);
+    for (let index = 0; index < indices.length; index++) {
+      const from = indices[index];
+      const groups = rows.slice(from, indices[index + 1]).map(row => splitSentences(row, segmenter))
+        .filter(group => group.length);
+      if (!groups.length) continue;
+      const entry = boundaries.get(from);
+      if (entry) {
+        chapters.push({ ...entry, groups });
+        hasIndexedChapter = true;
+      } else if (hasIndexedChapter) {
+        for (const group of groups) chapters.at(-1).groups.push(group);
+      } else {
+        const heading = body.querySelector("h1, h2, h3, h4, h5, h6");
+        const title = cleanTitle(heading?.textContent) || cleanTitle(first(doc, "title")?.textContent);
+        chapters.push({ title: title || "Chapitre " + (chapters.length + 1), level: 0, groups });
+      }
+    }
   }
   if (!chapters.length) throw new Error("Cet EPUB ne contient aucun chapitre avec du texte lisible.");
   return {
-    title: first(metadata, "title")?.textContent.trim() || file.name.replace(/\.epub$/i, ""),
+    title: first(metadata, "title")?.textContent.trim() || fallbackTitle || file.name?.replace(/\.epub$/i, "") || "Sans titre",
     author: first(metadata, "creator")?.textContent.trim() || "",
     chapters,
+    chapterVersion,
   };
+}
+
+export function relocatePosition(chapters, previous, position) {
+  const currentText = previous[position.chapter]?.groups.flat()[position.sentence];
+  let oldIndex = position.sentence;
+  for (const chapter of previous.slice(0, position.chapter)) {
+    for (const group of chapter.groups) oldIndex += group.length;
+  }
+  let i = 0;
+  let closest;
+  let distance = Infinity;
+  let fallback;
+  let last;
+  chapters.forEach(({ groups }, chapter) => {
+    let sentence = 0;
+    for (const group of groups) {
+      for (const text of group) {
+        last = { chapter, sentence, finished: position.finished };
+        if (i === oldIndex) fallback = last;
+        if (text === currentText && Math.abs(i - oldIndex) < distance) {
+          closest = last;
+          distance = Math.abs(i - oldIndex);
+        }
+        i++;
+        sentence++;
+      }
+    }
+  });
+  if (position.finished) return last;
+  return closest || fallback || last;
 }

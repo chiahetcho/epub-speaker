@@ -61,3 +61,15 @@ export function deleteBook(id) {
     tx.objectStore("books").delete(id);
   });
 }
+
+export function updateChapters(book, position) {
+  return transaction(["catalog", "books"], "readwrite", tx => {
+    const catalog = tx.objectStore("catalog");
+    const request = catalog.get(book.id);
+    request.onsuccess = () => {
+      if (!request.result) return;
+      catalog.put({ ...request.result, position });
+      tx.objectStore("books").put(book);
+    };
+  });
+}
