@@ -8,6 +8,7 @@ const ui = Object.fromEntries([
   "previous", "play", "next", "prepare-audio", "audio-status", "audio",
 ].map(id => [id, element(id)]));
 const synth = window.speechSynthesis;
+const mediaSession = navigator.mediaSession;
 let voices = [];
 let settings = { voice: "", rate: 1 };
 let active;
@@ -200,8 +201,8 @@ function advance() {
 
 function stopSpeech() {
   speechToken++;
+  if (playback || utterance) synth?.cancel();
   playback = "";
-  synth?.cancel();
   utterance = undefined;
   updateControls();
 }
@@ -265,7 +266,13 @@ function clearTrack() {
     ui.audio.removeAttribute("src");
     ui.audio.load();
     URL.revokeObjectURL(url);
-    if (navigator.mediaSession) navigator.mediaSession.metadata = null;
+    if (mediaSession) {
+      mediaSession.setActionHandler("play", null);
+      mediaSession.setActionHandler("pause", null);
+      mediaSession.metadata = null;
+      mediaSession.playbackState = "none";
+    }
+    if (navigator.audioSession) navigator.audioSession.type = "auto";
   }
   ui.audio.hidden = true;
   ui["prepare-audio"].hidden = false;
@@ -324,6 +331,7 @@ ui["prepare-audio"].onclick = () => {
       return;
     }
     track = { url: URL.createObjectURL(data.audio), marks: data.marks };
+    if (navigator.audioSession) navigator.audioSession.type = "playback";
     ui.audio.src = track.url;
     ui.audio.playbackRate = Number(ui.speed.value);
     ui.audio.hidden = false;
@@ -337,13 +345,29 @@ ui["prepare-audio"].onclick = () => {
 ui.audio.onplay = () => {
   if (!track || !active) return;
   stopSpeech();
-  if (navigator.mediaSession && typeof MediaMetadata === "function") {
-    navigator.mediaSession.metadata = new MediaMetadata({
-      title: active.book.title, artist: active.book.author || "EPUB Speaker",
+  if (!mediaSession) return;
+  mediaSession.setActionHandler("play", () => {
+    if (track) ui.audio.play().catch(() => setAudioStatus("Relance la piste depuis l’application."));
+  });
+  mediaSession.setActionHandler("pause", () => {
+    if (track) ui.audio.pause();
+  });
+  if (typeof MediaMetadata === "function") {
+    mediaSession.metadata = new MediaMetadata({
+      title: active.book.title,
+      artist: active.book.author || "EPUB Speaker",
+      artwork: [{ src: new URL("./icon-512.png", import.meta.url).href, sizes: "512x512", type: "image/png" }],
     });
   }
 };
-ui.audio.ontimeupdate = ui.audio.onpause = syncAudioPosition;
+ui.audio.onplaying = () => {
+  if (track && mediaSession) mediaSession.playbackState = "playing";
+};
+ui.audio.ontimeupdate = syncAudioPosition;
+ui.audio.onpause = () => {
+  if (track && mediaSession) mediaSession.playbackState = "paused";
+  syncAudioPosition();
+};
 ui.audio.onerror = () => {
   if (!track) return;
   clearTrack();
