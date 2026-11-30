@@ -1,0 +1,86 @@
+:root {
+  color-scheme: light;
+  --paper: #f8f5ed;
+  --ink: #222c25;
+  --muted: #535e54;
+  --green: #274835;
+  --line: #d9dfd4;
+  --white: #fffdf7;
+  font: 16px/1.5 system-ui, sans-serif;
+}
+* { box-sizing: border-box; }
+[hidden] { display: none !important; }
+body { margin: 0; background: var(--paper); color: var(--ink); }
+.shell { width: min(100% - 36px, 720px); margin-inline: auto; }
+.brand {
+  display: flex; align-items: center; gap: 10px; min-height: 74px;
+  border-bottom: 1px solid var(--line); font-weight: 700;
+}
+.brand-icon {
+  background: var(--green); color: white; width: 32px; height: 32px;
+  border-radius: 10px; display: inline-flex; align-items: center; justify-content: center; gap: 3px;
+}
+.brand-icon i { width: 2px; height: 10px; border-radius: 2px; background: currentColor; }
+.brand-icon i:nth-child(2) { height: 17px; }
+h1 { font: 500 clamp(2.15rem, 7vw, 4rem)/1.02 Georgia, serif; margin: 0; overflow-wrap: anywhere; }
+p { margin: 0; }
+.hero { padding: 48px 0 28px; }
+.hero p, .author { color: var(--muted); margin: 12px 0 22px; }
+button, select {
+  font: inherit; color: var(--ink); min-height: 44px; border: 1px solid var(--line);
+  border-radius: 10px; background: var(--white); padding: 8px 12px;
+}
+button { cursor: pointer; }
+button:disabled { opacity: .45; cursor: default; }
+button:focus-visible, select:focus-visible { outline: 3px solid #507b5c; outline-offset: 3px; }
+.primary { color: white; background: var(--green); border-color: var(--green); font-weight: 650; }
+.empty { border: 1px dashed #aebead; border-radius: 15px; padding: 30px 20px; }
+.empty p:first-child { font-weight: 650; }
+.empty p + p { color: var(--muted); margin-top: 4px; }
+.books { display: grid; gap: 12px; list-style: none; margin: 0 0 32px; padding: 0; }
+.books li {
+  display: flex; align-items: center; gap: 8px; background: var(--white);
+  border: 1px solid var(--line); border-radius: 14px; padding-right: 10px;
+}
+.book {
+  display: flex; align-items: center; text-align: left; gap: 14px; flex: 1;
+  min-width: 0; padding: 12px; border: 0; background: transparent;
+}
+.book-mark {
+  width: 38px; height: 50px; flex: none; display: grid; place-items: center;
+  background: #dbe5d6; color: var(--green); font: 1.35rem Georgia, serif;
+  border-left: 4px solid #75947b; border-radius: 3px 7px 7px 3px;
+}
+.book-info { min-width: 0; overflow-wrap: anywhere; }
+.book-info > * { display: block; }
+.book-info small { color: var(--muted); }
+.remove { font-size: 1.25rem; width: 44px; padding: 0; }
+.notice {
+  position: sticky; top: 8px; z-index: 2; margin: 12px 0; padding: 12px 16px;
+  border-radius: 10px; border: 1px solid #b9cebc; background: #e9f2e6;
+}
+.notice.error { background: #fceade; border-color: #eabda5; }
+.back { margin-block: 18px 23px; }
+.reader-head h1 { font-size: clamp(2rem, 6.5vw, 3.2rem); }
+.progress-label { display: flex; justify-content: space-between; color: var(--muted); font-size: .9rem; }
+progress { width: 100%; height: 9px; display: block; border: 0; border-radius: 20px; accent-color: var(--green); margin-top: 7px; }
+progress::-webkit-progress-bar { background: #dbe2d7; border-radius: 20px; }
+progress::-webkit-progress-value { background: var(--green); border-radius: 20px; }
+.controls { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 10px; align-items: end; margin-top: 24px; }
+.controls label { display: grid; gap: 4px; min-width: 0; color: var(--muted); font-size: .875rem; }
+.controls select { width: 100%; min-width: 0; font-size: 1rem; }
+.chapter-select { grid-column: 1 / -1; }
+.chapter {
+  margin-block: 22px 105px; padding: clamp(16px, 5vw, 36px);
+  border: 1px solid var(--line); border-radius: 14px; background: var(--white);
+  font: 1.2rem/1.75 Georgia, serif; overflow-wrap: anywhere;
+}
+.chapter p + p { margin-top: 1em; }
+.sentence { scroll-margin-block: 75px 110px; }
+.sentence[aria-current="true"] { background: #dfebd9; border-radius: 3px; }
+.player {
+  position: fixed; bottom: 0; left: 0; right: 0; padding: 10px 18px max(10px, env(safe-area-inset-bottom));
+  background: var(--paper); border-top: 1px solid var(--line);
+}
+.player-inner { display: grid; grid-template-columns: 1fr 1.45fr 1fr; gap: 8px; max-width: 720px; margin: auto; }
+@media (max-width: 360px) { .controls { grid-template-columns: 1fr; } }
