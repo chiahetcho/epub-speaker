@@ -327,7 +327,8 @@ function prepareAudio() {
   ui.audio.src = new URL("./silence.wav", import.meta.url);
   ui.audio.loop = true;
   ui.audio.play().catch(() => {});
-  const failed = () => {
+  const failed = error => {
+    if (error) console.warn("Impossible de préparer l’audio", error.message || error);
     clearTrack();
     setAudioStatus("Impossible de préparer l’audio. Vérifie la connexion puis réessaie.");
   };
@@ -350,7 +351,7 @@ function prepareAudio() {
     }
     clearAudioWorker();
     if (data.error) {
-      failed();
+      failed(data.error);
       return;
     }
     priming = false;

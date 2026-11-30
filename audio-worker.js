@@ -13,7 +13,8 @@ async function voiceAsset(suffix) {
   } catch {
     // Download normally if Cache Storage is unavailable.
   }
-  const response = await fetch(url);
+  let response = await fetch(url);
+  if (response.status === 403) response = await fetch(url + "?download=true");
   if (!response.ok) throw new Error("Voice download failed: " + response.status);
   if (cache) cache.put(url, response.clone()).catch(() => {});
   return response;
@@ -39,10 +40,12 @@ function wav(samples, rate) {
 }
 
 self.onmessage = async ({ data: sentences }) => {
+  let stage = "moteur";
   try {
     importScripts(runtime + "ort.wasm.min.js", phonemizer + "piper_phonemize.js");
     ort.env.wasm.numThreads = 1;
     ort.env.wasm.wasmPaths = runtime;
+    stage = "téléchargement de la voix";
     const phonemes = [];
     const [config, weights, piper] = await Promise.all([
       voiceAsset(".json").then(res => res.json()),
@@ -52,6 +55,7 @@ self.onmessage = async ({ data: sentences }) => {
         print: line => phonemes.push(JSON.parse(line).phoneme_ids),
       }),
     ]);
+    stage = "initialisation de la voix";
     const session = await ort.InferenceSession.create(weights, { executionProviders: ["wasm"] });
     const rate = config.audio.sample_rate;
     const { noise_scale, length_scale, noise_w } = config.inference;
@@ -66,11 +70,15 @@ self.onmessage = async ({ data: sentences }) => {
     for (let start = 0; start < sentences.length; start += 12) {
       const batch = sentences.slice(start, start + 12);
       phonemes.length = 0;
+      stage = "prononciation";
       const result = piper.callMain([
         "--espeak_data", "/espeak-ng-data", "--language", config.espeak.voice,
         "--input", JSON.stringify(batch.map(({ text }) => ({ text }))),
       ]);
-      if (result !== 0 || phonemes.length !== batch.length) throw new Error("Phonemization failed");
+      if ((result != null && result !== 0) || phonemes.length !== batch.length) {
+        throw new Error("Phonemization failed (" + result + ", " + phonemes.length + "/" + batch.length + ")");
+      }
+      stage = "synthèse";
       for (let i = 0; i < batch.length; i++) {
         const ids = BigInt64Array.from(phonemes[i], BigInt);
         const { output } = await session.run({
@@ -105,6 +113,6 @@ self.onmessage = async ({ data: sentences }) => {
     self.postMessage({ audio: wav(samples, rate), marks, duration: length / rate });
   } catch (error) {
     console.error("Erreur Piper", error);
-    self.postMessage({ error: true });
+    self.postMessage({ error: stage + ": " + String(error.message || error) });
   }
 };
