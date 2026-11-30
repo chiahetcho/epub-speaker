@@ -7,7 +7,7 @@ const ui = Object.fromEntries([
   "library", "reader", "notice", "reader-notice", "import", "files", "empty", "books", "back", "book-title",
   "author", "chapter-name", "search-toggle", "search-close", "percentage", "progress", "voice", "speed", "chapter", "content",
   "previous", "play", "next", "audio-status", "audio", "search-panel", "search-form", "search-query",
-  "search-status", "search-results",
+  "search-status", "search-results", "chapter-scroll",
 ].map(id => [id, element(id)]));
 const synth = window.speechSynthesis;
 const mediaSession = navigator.mediaSession;
@@ -175,8 +175,26 @@ function renderChapter() {
   }
   ui.content.replaceChildren(paragraphs);
   ui.content.scrollTop = 0;
+  updateChapterScroll();
   updateReader();
 }
+
+function updateChapterScroll() {
+  const rail = ui["chapter-scroll"];
+  const { clientHeight, scrollHeight, scrollTop } = ui.content;
+  const range = scrollHeight - clientHeight;
+  rail.hidden = !clientHeight || range <= 1 || !ui["search-panel"].hidden;
+  if (rail.hidden) return;
+  const height = rail.clientHeight;
+  const thumbHeight = Math.min(height, Math.max(22, height * clientHeight / scrollHeight));
+  const ratio = Math.min(1, Math.max(0, scrollTop / range));
+  const thumb = rail.firstElementChild;
+  thumb.style.height = thumbHeight + "px";
+  thumb.style.transform = "translateY(" + (height - thumbHeight) * ratio + "px)";
+}
+
+ui.content.addEventListener("scroll", updateChapterScroll, { passive: true });
+new ResizeObserver(updateChapterScroll).observe(ui.content);
 
 function percentage() {
   if (active.finished) return 100;
@@ -609,6 +627,7 @@ function jumpTo(chapter, sentence = 0) {
 function setSearchOpen(open, restoreFocus = false) {
   ui["search-panel"].hidden = !open;
   ui.content.inert = open;
+  updateChapterScroll();
   ui["search-toggle"].setAttribute("aria-expanded", String(open));
   if (open) ui["search-query"].focus({ preventScroll: true });
   else if (restoreFocus) ui["search-toggle"].focus({ preventScroll: true });

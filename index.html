@@ -3,7 +3,8 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
-  <meta name="theme-color" content="#f8f5ed">
+  <meta name="theme-color" content="#f8f5ed" media="(prefers-color-scheme: light)">
+  <meta name="theme-color" content="#1a211d" media="(prefers-color-scheme: dark)">
   <meta name="description" content="Ta bibliothèque EPUB et un lecteur vocal français, sur ton iPhone.">
   <link rel="manifest" href="./manifest.webmanifest">
   <link rel="icon" href="./icon-192.png">
@@ -62,6 +63,9 @@
       </header>
       <div class="reader-page">
         <div id="content" class="chapter" role="region" tabindex="0" aria-label="Texte du chapitre"></div>
+        <div id="chapter-scroll" class="chapter-scroll" aria-hidden="true" hidden>
+          <span class="chapter-scroll-thumb"></span>
+        </div>
         <section id="search-panel" class="search-panel" aria-label="Rechercher dans le livre" hidden>
           <form id="search-form" role="search">
             <div class="search-fields">
