@@ -624,6 +624,16 @@ function jumpTo(chapter, sentence = 0) {
   revealSentence();
 }
 
+ui.content.addEventListener("click", event => {
+  if (!active || track || preparation || ui.voice.value === neuralVoice ||
+      window.getSelection()?.isCollapsed === false) return;
+  const sentence = marks.indexOf(event.target.closest(".sentence"));
+  if (sentence < 0) return;
+  const wasPlaying = playback === "book";
+  jumpTo(active.chapter, sentence);
+  if (wasPlaying) startSystemVoice();
+});
+
 function setSearchOpen(open, restoreFocus = false) {
   ui["search-panel"].hidden = !open;
   ui.content.inert = open;
